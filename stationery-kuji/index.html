@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>文具控一番賞 - 互動動畫版</title>
+    <meta name="claude:search" content="一個文具主題的一番賞抽籤小遊戲。點擊紅色籤筒搖晃抽籤，撕開籤紙翻面揭曉 A 到 F 賞與最後賞，右側配率表即時顯示剩餘張數。可在設定面板自訂獎品名稱與數量。類似日本一番賞、抽獎箱、扭蛋。">
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <!-- Confetti Library -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap');
+
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #fdfbf7;
+            background-image: radial-gradient(#e5e7eb 1px, transparent 1px);
+            background-size: 20px 20px;
+            overflow-x: hidden;
+        }
+
+        /* 3D Ticket Flip Animation */
+        .perspective-1000 {
+            perspective: 1000px;
+        }
+        
+        .transform-style-3d {
+            transform-style: preserve-3d;
+        }
+        
+        .backface-hidden {
+            backface-visibility: hidden;
+        }
+        
+        .rotate-y-180 {
+            transform: rotateY(180deg);
+        }
+
+        /* Animations */
+        @keyframes shake-box {
+            0%, 100% { transform: rotate(0deg); }
+            25% { transform: rotate(5deg) translateY(-5px); }
+            50% { transform: rotate(-5deg) translateY(5px); }
+            75% { transform: rotate(5deg) translateY(-5px); }
+        }
+
+        .animate-shake {
+            animation: shake-box 0.5s ease-in-out infinite;
+        }
+
+        @keyframes float-ticket {
+            0% { transform: translateY(100px) scale(0.5) rotate(10deg); opacity: 0; }
+            100% { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; }
+        }
+
+        .animate-ticket-appear {
+            animation: float-ticket 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+
+        @keyframes shine {
+            0% { background-position: 200% center; }
+            100% { background-position: -200% center; }
+        }
+        
+        .shine-text {
+            background: linear-gradient(to right, #fcd34d 20%, #ffffff 40%, #fcd34d 60%, #ffffff 80%);
+            background-size: 200% auto;
+            color: #000;
+            background-clip: text;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            animation: shine 2s linear infinite;
+        }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1; 
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #d1d5db; 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #9ca3af; 
+        }
+        
+        /* Slider Customization */
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            margin-top: -8px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #e5e7eb;
+            border-radius: 2px;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- 資料設定 ---
+        const DEFAULT_PRIZES = [
+            { rank: 'A', name: '職人級 14K金鋼筆', count: 2, color: 'bg-yellow-400', text: 'text-yellow-900', icon: 'PenNib' },
+            { rank: 'B', name: '復古皮革筆袋', count: 3, color: 'bg-indigo-400', text: 'text-white', icon: 'Bag' },
+            { rank: 'C', name: '莫蘭迪色系紙膠帶', count: 5, color: 'bg-rose-300', text: 'text-rose-900', icon: 'Tape' },
+            { rank: 'D', name: '方眼網格筆記本', count: 10, color: 'bg-emerald-300', text: 'text-emerald-900', icon: 'Notebook' },
+            { rank: 'E', name: '實用文具驚喜包', count: 15, color: 'bg-blue-200', text: 'text-blue-900', icon: 'Scissors' },
+            { rank: 'F', name: '日系中性筆 (盲盒)', count: 35, color: 'bg-gray-200', text: 'text-gray-700', icon: 'Pencil' }
+        ];
+
+        const DEFAULT_LAST_ONE = '巨大化橡皮擦抱枕';
+
+        // --- 音效 (Web Audio 即時合成，不需外部音檔) ---
+        const sfx = (() => {
+            let ctx = null;
+            const ac = () => {
+                try {
+                    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+                    if (ctx.state === 'suspended') ctx.resume();
+                } catch (e) { ctx = null; }
+                return ctx;
+            };
+            const tone = (freq, start, dur, type = 'sine', vol = 0.2) => {
+                const c = ac(); if (!c) return;
+                const o = c.createOscillator(), g = c.createGain();
+                o.type = type; o.frequency.setValueAtTime(freq, c.currentTime + start);
+                g.gain.setValueAtTime(vol, c.currentTime + start);
+                g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + start + dur);
+                o.connect(g).connect(c.destination);
+                o.start(c.currentTime + start); o.stop(c.currentTime + start + dur + 0.05);
+            };
+            const noise = (start, dur, vol = 0.3, hp = 1000) => {
+                const c = ac(); if (!c) return;
+                const buf = c.createBuffer(1, Math.floor(c.sampleRate * dur), c.sampleRate);
+                const d = buf.getChannelData(0);
+                for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+                const src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+                src.buffer = buf; f.type = 'highpass'; f.frequency.value = hp; g.gain.value = vol;
+                src.connect(f).connect(g).connect(c.destination);
+                src.start(c.currentTime + start);
+            };
+            return {
+                unlock: ac,
+                // 搖籤筒：一連串紙籤碰撞聲
+                shake: (seconds = 2) => { for (let t = 0; t < seconds; t += 0.09) noise(t + Math.random() * 0.03, 0.05, 0.15 + Math.random() * 0.1, 2500); },
+                tear: () => noise(0, 0.35, 0.35, 1800),
+                pop: () => { tone(500, 0, 0.12, 'sine', 0.25); tone(900, 0.05, 0.12, 'sine', 0.2); },
+                win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.12, 0.4, 'triangle', 0.2)),
+            };
+        })();
+
+        // --- 元件 ---
+
+        // 4. 設定面板元件 (新增：可修改名稱與數量)
+        const SettingsModal = ({ isOpen, onClose, currentSettings, currentLastOne, onSave }) => {
+            const [localSettings, setLocalSettings] = useState([]);
+            const [localLastOne, setLocalLastOne] = useState('');
+
+            useEffect(() => {
+                if (isOpen && currentSettings) {
+                    // 深拷貝以避免直接修改狀態
+                    setLocalSettings(JSON.parse(JSON.stringify(currentSettings)));
+                    setLocalLastOne(currentLastOne);
+                }
+            }, [isOpen, currentSettings, currentLastOne]);
+
+            const handleCountChange = (rank, newCount) => {
+                const count = Math.max(0, parseInt(newCount) || 0);
+                setLocalSettings(prev => prev.map(p => 
+                    p.rank === rank ? { ...p, count: count } : p
+                ));
+            };
+
+            const handleNameChange = (rank, newName) => {
+                setLocalSettings(prev => prev.map(p => 
+                    p.rank === rank ? { ...p, name: newName } : p
+                ));
+            };
+
+            const handleSave = () => {
+                onSave(localSettings, localLastOne.trim() || DEFAULT_LAST_ONE);
+                onClose();
+            };
+
+            // 計算總數
+            const total = localSettings.reduce((acc, curr) => acc + curr.count, 0);
+
+            if (!isOpen) return null;
+
+            return (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col transform transition-all scale-100">
+                        {/* Header */}
+                        <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+                            <div>
+                                <h2 className="text-xl font-black text-gray-800 flex items-center gap-2">
+                                    <i className="ph-fill ph-sliders-horizontal text-blue-500"></i>
+                                    調整獎品與配率
+                                </h2>
+                                <p className="text-xs text-gray-500 mt-1">可自訂獎品名稱與數量 (目前總數: {total})</p>
+                            </div>
+                            <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-200 transition text-gray-500">
+                                <i className="ph-bold ph-x text-xl"></i>
+                            </button>
+                        </div>
+                        
+                        {/* Body */}
+                        <div className="p-6 overflow-y-auto flex-1 space-y-6">
+                            {localSettings.map(prize => (
+                                <div key={prize.rank} className="flex flex-col gap-3 p-4 border border-gray-100 rounded-xl hover:border-blue-200 hover:bg-blue-50/30 transition-all bg-white shadow-sm">
+                                    
+                                    <div className="flex items-center gap-3">
+                                        {/* Rank Icon */}
+                                        <div className={`w-10 h-10 shrink-0 rounded-lg flex items-center justify-center font-black text-lg shadow-sm ${prize.color} ${prize.text}`}>
+                                            {prize.rank}
+                                        </div>
+
+                                        {/* Name Input */}
+                                        <div className="flex-1">
+                                            <label className="text-[10px] text-gray-400 font-bold uppercase tracking-wider mb-0.5 block">獎品名稱</label>
+                                            <input 
+                                                type="text" 
+                                                value={prize.name} 
+                                                onChange={(e) => handleNameChange(prize.rank, e.target.value)}
+                                                className="w-full font-bold text-gray-800 bg-transparent border-b-2 border-gray-200 focus:border-blue-500 outline-none px-1 py-0.5 transition-colors"
+                                                placeholder="請輸入獎品名稱"
+                                            />
+                                        </div>
+                                    </div>
+                                    
+                                    {/* Count Controls */}
+                                    <div className="flex items-center gap-4 pl-[52px]">
+                                        <div className="flex-1">
+                                             <label className="text-[10px] text-gray-400 font-bold uppercase tracking-wider mb-1 block">數量配率 (滑動調整)</label>
+                                            <div className="relative h-6 flex items-center">
+                                                <input 
+                                                    type="range" 
+                                                    min="0" 
+                                                    max="100" 
+                                                    value={prize.count} 
+                                                    onChange={(e) => handleCountChange(prize.rank, e.target.value)}
+                                                    className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-500 hover:accent-blue-600"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="flex flex-col items-center w-16">
+                                            <label className="text-[10px] text-gray-400 font-bold uppercase tracking-wider mb-0.5 block">張數</label>
+                                            <input 
+                                                type="number" 
+                                                min="0" 
+                                                max="999"
+                                                value={prize.count} 
+                                                onChange={(e) => handleCountChange(prize.rank, e.target.value)}
+                                                className="w-full h-9 border-2 border-gray-200 rounded-lg text-center font-bold text-gray-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all"
+                                            />
+                                        </div>
+                                    </div>
+
+                                </div>
+                            ))}
+
+                            {/* Last One 賞 */}
+                            <div className="flex items-center gap-3 p-4 rounded-xl bg-gray-900 border-2 border-yellow-500">
+                                <div className="w-10 h-10 shrink-0 rounded-lg flex items-center justify-center font-black text-[10px] leading-tight text-center bg-yellow-400 text-gray-900">LAST<br/>ONE</div>
+                                <div className="flex-1">
+                                    <label className="text-[10px] text-yellow-400 font-bold uppercase tracking-wider mb-0.5 block">最後賞名稱 (抽完最後一張時獲得)</label>
+                                    <input
+                                        type="text"
+                                        value={localLastOne}
+                                        onChange={(e) => setLocalLastOne(e.target.value)}
+                                        className="w-full font-bold text-white bg-transparent border-b-2 border-gray-600 focus:border-yellow-400 outline-none px-1 py-0.5 transition-colors"
+                                        placeholder="請輸入最後賞名稱"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Footer */}
+                        <div className="p-4 border-t border-gray-100 bg-gray-50 flex justify-between items-center">
+                            <div className="text-sm font-bold text-gray-600">
+                                設定後總籤數: <span className="text-blue-600 text-lg">{total}</span> 張
+                            </div>
+                            <div className="flex gap-3">
+                                <button onClick={onClose} className="px-4 py-2 text-gray-500 font-bold hover:text-gray-700 hover:bg-gray-200 rounded-lg transition">
+                                    取消
+                                </button>
+                                <button onClick={handleSave} className="px-6 py-2 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 shadow-lg hover:shadow-xl transition flex items-center gap-2 transform active:scale-95">
+                                    <i className="ph-bold ph-arrows-clockwise"></i>
+                                    儲存並重置
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // 1. 獎品狀態板 (像牆上的海報)
+        const PrizeBoard = ({ prizes, remainingCounts, lastOneName }) => {
+            return (
+                <div className="bg-white rounded-xl shadow-xl p-4 border-4 border-gray-800 h-full overflow-y-auto">
+                    <h2 className="text-xl font-black text-gray-800 mb-4 border-b-2 border-gray-200 pb-2 flex items-center gap-2">
+                        <i className="ph-fill ph-list-dashes text-red-500"></i>
+                        獎品配率表
+                    </h2>
+                    <div className="space-y-3">
+                        {prizes.map((prize) => {
+                            const remaining = remainingCounts[prize.rank];
+                            const isSoldOut = remaining === 0;
+                            // 避免除以0
+                            const progress = prize.count > 0 ? (remaining / prize.count) * 100 : 0;
+
+                            return (
+                                <div key={prize.rank} className={`relative p-3 rounded-lg border-2 transition-all ${isSoldOut ? 'border-gray-200 bg-gray-50 opacity-60' : 'border-gray-100 bg-white'}`}>
+                                    <div className="flex justify-between items-center mb-1">
+                                        <div className="flex items-center gap-3">
+                                            <span className={`w-10 h-10 rounded-lg flex items-center justify-center font-black text-lg shadow-sm ${prize.color} ${prize.text}`}>
+                                                {prize.rank}
+                                            </span>
+                                            <div>
+                                                <div className="font-bold text-gray-800 text-sm sm:text-base">{prize.name}</div>
+                                                <div className="text-xs text-gray-500">剩餘 {remaining} / {prize.count}</div>
+                                            </div>
+                                        </div>
+                                        {isSoldOut && <span className="text-xs font-bold bg-red-500 text-white px-2 py-1 rounded transform -rotate-6">完售</span>}
+                                    </div>
+                                    <div className="h-2 w-full bg-gray-100 rounded-full overflow-hidden mt-2">
+                                        <div 
+                                            className={`h-full transition-all duration-500 ${prize.color.replace('bg-', 'bg-')}`} 
+                                            style={{ width: `${progress}%` }}
+                                        ></div>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    <div className="mt-6 bg-gray-900 text-yellow-400 p-3 rounded-lg text-center text-sm font-bold border-2 border-yellow-500">
+                        Last One 賞 <br/>
+                        <span className="text-white font-normal text-xs">{lastOneName} (最後一張獲得)</span>
+                    </div>
+                </div>
+            );
+        };
+
+        // 2. 抽獎籤筒
+        const LotteryBox = ({ onDraw, disabled, isShaking }) => {
+            return (
+                <div className="relative flex flex-col items-center justify-center h-full min-h-[400px]">
+                    <div 
+                        className={`relative w-64 h-64 cursor-pointer transition-transform transform hover:scale-105 active:scale-95 ${isShaking ? 'animate-shake' : ''}`}
+                        onClick={!disabled ? onDraw : null}
+                    >
+                        <div className="absolute -top-8 left-1/2 transform -translate-x-1/2 w-40 h-16 bg-gray-900 rounded-full z-0 border-4 border-yellow-500"></div>
+                        <div className="absolute -top-8 left-1/2 transform -translate-x-1/2 w-36 h-12 bg-black rounded-full z-0 opacity-50 mt-2"></div>
+
+                        <div className="w-full h-full bg-red-600 rounded-3xl shadow-2xl border-4 border-red-800 relative z-10 flex items-center justify-center overflow-hidden">
+                            <div className="absolute inset-0 opacity-10 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-white via-transparent to-transparent"></div>
+                            <div className="text-center text-white p-4 border-4 border-white border-dashed rounded-xl transform -rotate-2 bg-red-500 bg-opacity-90">
+                                <div className="text-4xl font-black tracking-widest mb-1">一番賞</div>
+                                <div className="text-sm font-bold bg-white text-red-600 px-2 py-1 rounded-full inline-block">文具大集合</div>
+                            </div>
+                            <div className="absolute bottom-4 right-4 w-14 h-14 bg-yellow-400 rounded-full flex flex-col items-center justify-center text-red-700 font-black text-[11px] leading-none text-center transform rotate-12 shadow-lg border-2 border-white">
+                                <span>NT$</span><span className="text-sm">300</span>
+                            </div>
+                        </div>
+                        
+                        {!isShaking && !disabled && (
+                            <div className="absolute -bottom-12 left-1/2 transform -translate-x-1/2 text-gray-400 text-sm animate-bounce flex flex-col items-center">
+                                <i className="ph-fill ph-hand-tap text-2xl mb-1"></i>
+                                點擊抽籤
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        // 3. 撕籤互動視窗
+        const TicketReveal = ({ ticketRank, prizeInfo, onClose }) => {
+            const [isPeeling, setIsPeeling] = useState(false);
+            const [isRevealed, setIsRevealed] = useState(false);
+
+            const playTearSound = () => sfx.tear();
+            const playWinSound = () => sfx.win();
+
+            const handlePeel = () => {
+                if (isPeeling || isRevealed) return;
+                
+                playTearSound();
+                setIsPeeling(true);
+
+                setTimeout(() => {
+                    setIsRevealed(true);
+                    if (['A', 'B', 'Last One'].includes(ticketRank)) {
+                        playWinSound();
+                        confetti({
+                            particleCount: 150,
+                            spread: 70,
+                            origin: { y: 0.6 },
+                            colors: ['#fbbf24', '#ef4444', '#ffffff']
+                        });
+                    } else {
+                        confetti({
+                            particleCount: 50,
+                            spread: 50,
+                            origin: { y: 0.6 }
+                        });
+                    }
+                }, 600);
+            };
+
+            return (
+                <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                    <div className="relative w-full max-w-sm aspect-[3/4] perspective-1000">
+                        <div 
+                            className={`relative w-full h-full transition-transform duration-700 transform-style-3d cursor-pointer ${isRevealed ? 'rotate-y-180' : ''}`}
+                            onClick={handlePeel}
+                        >
+                            <div className="absolute inset-0 backface-hidden w-full h-full">
+                                <div className="w-full h-full bg-white rounded-2xl border-8 border-gray-800 shadow-2xl overflow-hidden flex flex-col">
+                                    <div className={`h-24 bg-gray-200 border-b-4 border-dashed border-gray-400 flex items-center justify-center relative transition-all duration-500 origin-bottom-left ${isPeeling ? 'transform -rotate-12 opacity-0 translate-y-[-100px]' : ''}`}>
+                                        <div className="text-gray-400 font-bold flex items-center gap-2 animate-pulse">
+                                            <i className="ph-fill ph-scissors"></i> 點擊撕開
+                                        </div>
+                                        <div className="absolute bottom-0 w-full h-2 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMCIgaGVpZ2h0PSIxMCIgdmlld0JveD0iMCAwIDEwIDEwIj48cGF0aCBkPSJNMCAwIEw1IDEwIEwxMCAwIFoiIGZpbGw9IiNiZGJkYmQiLz48L3N2Zz4=')] opacity-50"></div>
+                                    </div>
+                                    
+                                    <div className="flex-1 bg-gray-100 flex flex-col items-center justify-center p-6 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')]">
+                                        <div className="w-32 h-32 bg-gray-800 rounded-full flex items-center justify-center mb-4 border-4 border-gray-300">
+                                            <span className="text-white text-5xl font-black">?</span>
+                                        </div>
+                                        <div className="text-gray-500 font-bold text-xl tracking-widest">ICHIBAN KUJI</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="absolute inset-0 backface-hidden w-full h-full rotate-y-180">
+                                <div className={`w-full h-full rounded-2xl border-8 border-white shadow-[0_0_50px_rgba(255,215,0,0.3)] overflow-hidden flex flex-col items-center justify-center p-6 text-center relative ${prizeInfo.color}`}>
+                                    <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/stardust.png')] opacity-20"></div>
+                                    <div className="mb-2 text-white font-black text-2xl opacity-80">GRADE</div>
+                                    <div className={`${ticketRank.length > 1 ? 'text-5xl leading-tight' : 'text-9xl'} font-black text-white drop-shadow-lg mb-4 scale-110 transform`}>{ticketRank}</div>
+                                    <div className="bg-white/90 backdrop-blur-sm p-4 rounded-xl w-full shadow-lg transform translate-y-4">
+                                        <div className={`text-xl font-bold mb-1 ${prizeInfo.text}`}>{prizeInfo.name}</div>
+                                        {ticketRank === 'A' && <div className="text-xs font-bold text-yellow-500 uppercase tracking-widest">Rare Prize!</div>}
+                                        {ticketRank === 'Last One' && <div className="text-xs font-bold text-yellow-600 uppercase tracking-widest">最後一張的幸運兒！</div>}
+                                    </div>
+                                    <button 
+                                        onClick={(e) => { e.stopPropagation(); onClose(); }}
+                                        className="absolute bottom-8 px-8 py-3 bg-white text-gray-800 font-bold rounded-full shadow-lg hover:bg-gray-100 active:scale-95 transition-all z-20"
+                                    >
+                                        收下獎品
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- 主程式 ---
+        const App = () => {
+            const [prizeConfig, setPrizeConfig] = useState(DEFAULT_PRIZES);
+            const [pool, setPool] = useState([]);
+            const [remainingCounts, setRemainingCounts] = useState({});
+            const [gameState, setGameState] = useState('IDLE'); 
+            const [currentPrize, setCurrentPrize] = useState(null);
+            const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+            const [lastOneName, setLastOneName] = useState(DEFAULT_LAST_ONE);
+
+            // 初始化
+            useEffect(() => {
+                initGame(DEFAULT_PRIZES);
+            }, []);
+
+            const initGame = (config = prizeConfig) => {
+                let newPool = [];
+                let counts = {};
+                
+                config.forEach(p => {
+                    counts[p.rank] = p.count;
+                    for (let i = 0; i < p.count; i++) {
+                        newPool.push(p.rank);
+                    }
+                });
+
+                // 洗牌 Fisher-Yates
+                for (let i = newPool.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [newPool[i], newPool[j]] = [newPool[j], newPool[i]];
+                }
+
+                setPool(newPool);
+                setRemainingCounts(counts);
+                setGameState('IDLE');
+            };
+
+            const handleSaveSettings = (newSettings, newLastOne) => {
+                setPrizeConfig(newSettings);
+                setLastOneName(newLastOne);
+                initGame(newSettings);
+            };
+
+            const handleDraw = () => {
+                if (pool.length === 0 || gameState !== 'IDLE') return;
+
+                sfx.unlock();
+                sfx.shake(2);
+                
+                setGameState('SHAKING');
+
+                setTimeout(() => {
+                    sfx.pop();
+
+                    const newPool = [...pool];
+                    const rank = newPool.pop(); 
+                    setPool(newPool);
+
+                    setRemainingCounts(prev => ({
+                        ...prev,
+                        [rank]: prev[rank] - 1
+                    }));
+
+                    let prizeData = prizeConfig.find(p => p.rank === rank);
+                    setCurrentPrize({ rank, ...prizeData });
+
+                    setGameState('REVEALING');
+                }, 2000);
+            };
+
+            const handleCloseReveal = () => {
+                if (pool.length === 0) {
+                    // 先關閉上一張籤，再重新開一張「未撕開」的 Last One 籤
+                    setGameState('LAST_ONE_WAIT');
+                    setCurrentPrize(null);
+                    setTimeout(() => {
+                        setCurrentPrize({
+                            rank: 'Last One',
+                            name: lastOneName,
+                            color: 'bg-gradient-to-br from-gray-800 to-black',
+                            text: 'text-yellow-400'
+                        });
+                        setGameState('REVEALING');
+                    }, 500);
+                } else {
+                    setGameState('IDLE');
+                    setCurrentPrize(null);
+                }
+            };
+
+            const handleFinalClose = () => {
+                setGameState('END');
+                setCurrentPrize(null);
+            };
+
+            // 計算目前總數 (用於標題顯示)
+            const currentTotal = pool.length;
+            // 計算初始總數 (用於顯示分母，這裡動態計算)
+            const initialTotal = prizeConfig.reduce((acc, curr) => acc + curr.count, 0);
+
+            return (
+                <div className="min-h-screen flex flex-col lg:flex-row max-w-7xl mx-auto p-4 gap-6">
+                    
+                    <div className="flex-1 flex flex-col">
+                        <header className="mb-6 text-center lg:text-left flex flex-col md:flex-row justify-between items-center gap-4">
+                            <div>
+                                <h1 className="text-4xl md:text-5xl font-black text-gray-800 mb-2 flex items-center justify-center lg:justify-start gap-3">
+                                    <i className="ph-fill ph-pencil-circle text-red-500"></i>
+                                    文具一番賞
+                                </h1>
+                                <p className="text-gray-500 font-medium">
+                                    剩餘張數: <span className="text-red-500 text-2xl font-bold">{currentTotal}</span> / {initialTotal}
+                                </p>
+                            </div>
+                            
+                            <button 
+                                onClick={() => setIsSettingsOpen(true)}
+                                disabled={gameState !== 'IDLE' && gameState !== 'END'}
+                                className="flex items-center gap-2 px-4 py-2 bg-white border-2 border-gray-200 rounded-full text-gray-600 font-bold hover:bg-gray-50 hover:border-gray-300 transition shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                                <i className="ph-fill ph-gear text-xl"></i>
+                                設定配率
+                            </button>
+                        </header>
+
+                        <div className="flex-1 bg-white rounded-3xl shadow-2xl border-4 border-gray-100 relative overflow-hidden min-h-[500px]">
+                            <div className="absolute top-0 left-0 w-full h-32 bg-red-50"></div>
+                            <div className="absolute bottom-0 w-full h-12 bg-gray-800"></div>
+
+                            {gameState === 'END' ? (
+                                <div className="h-full flex flex-col items-center justify-center text-center p-8">
+                                    <h2 className="text-4xl font-black text-gray-800 mb-4">全部完售！</h2>
+                                    <p className="text-gray-500 mb-8">感謝您的遊玩</p>
+                                    <button 
+                                        onClick={() => initGame(prizeConfig)}
+                                        className="px-8 py-3 bg-red-500 text-white font-bold rounded-full hover:bg-red-600 transition-colors shadow-lg"
+                                    >
+                                        重置籤筒
+                                    </button>
+                                </div>
+                            ) : (
+                                <LotteryBox 
+                                    onDraw={handleDraw} 
+                                    disabled={gameState !== 'IDLE'} 
+                                    isShaking={gameState === 'SHAKING'}
+                                />
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="lg:w-96 h-[500px] lg:h-auto shrink-0">
+                        <PrizeBoard prizes={prizeConfig} remainingCounts={remainingCounts} lastOneName={lastOneName} />
+                    </div>
+
+                    {/* 彈出層 */}
+                    {gameState === 'REVEALING' && currentPrize && (
+                        <TicketReveal 
+                            key={`${currentPrize.rank}-${pool.length}`}
+                            ticketRank={currentPrize.rank} 
+                            prizeInfo={currentPrize} 
+                            onClose={currentPrize.rank === 'Last One' ? handleFinalClose : handleCloseReveal}
+                        />
+                    )}
+
+                    {/* 設定面板 */}
+                    <SettingsModal 
+                        isOpen={isSettingsOpen} 
+                        onClose={() => setIsSettingsOpen(false)} 
+                        currentSettings={prizeConfig}
+                        currentLastOne={lastOneName}
+                        onSave={handleSaveSettings}
+                    />
+
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>

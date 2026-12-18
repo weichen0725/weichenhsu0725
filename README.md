@@ -7,6 +7,7 @@
 | 3D 生活管理小達人 | `life-management-3d/` | 自我照顧、家庭生活、社區參與、危機應變四個模組，練習工作分析步驟 |
 | 時間小達人：我的生活任務 | `time-master/` | 一天的時段、整點與半點、60 秒體感、經過時間，全程語音報讀 |
 | 句子積木工廠 | `sentence-blocks/` | 國小智障與學障學生的單句、複句練習：語法色彩積木、3D 情境動畫、口述成句、連環小日記 |
+| 文具控一番賞 | `stationery-kuji/` | 文具主題一番賞抽籤遊戲：搖籤、撕籤翻牌、A～F 賞與 Last One 賞，獎品名稱與數量可自訂 |
 
 ## 網址
 
@@ -16,6 +17,7 @@
 - 3D 生活管理小達人：https://weichen0725.github.io/weichenhsu0725/life-management-3d/
 - 時間小達人：https://weichen0725.github.io/weichenhsu0725/time-master/
 - 句子積木工廠：https://weichen0725.github.io/weichenhsu0725/sentence-blocks/
+- 文具控一番賞：https://weichen0725.github.io/weichenhsu0725/stationery-kuji/
 
 ## 備註
 
